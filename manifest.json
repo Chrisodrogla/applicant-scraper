@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Web Scraper",
   "version": "1.0.0",
-  "description": "Powerful web scraping extension with CSV export and interactive scraping capabilities",
+  "description": "Powerful web scraping extension with CSV export and interaction capabilities By: Christian Algordo",
   "permissions": [
     "storage",
     "downloads",

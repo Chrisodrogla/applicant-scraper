@@ -3,6 +3,9 @@ let isScrapingActive = false;
 let scrapedData = [];
 let highlightElements = false;
 
+// Persisted job key so looping can survive full page navigations (URL changes)
+const ACTIVE_JOB_KEY = 'activeScrapeJob';
+
 // Listen for messages from popup
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'startScraping') {
@@ -34,97 +37,136 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 });
 
 // Start scraping with given selectors
+// If a loop interaction causes URL navigation, this job will resume automatically on the next page load.
 async function startScraping(selectors, interactions = []) {
   isScrapingActive = true;
   scrapedData = [];
-  
-  // Sort interactions by order
-  const sortedInteractions = [...interactions].sort((a, b) => (a.order || 999) - (b.order || 999));
-  
-  // Send initial progress
-  sendProgress(0, 'Starting...');
-  
-  // Execute interactions in order
-  for (let i = 0; i < sortedInteractions.length; i++) {
-    if (!isScrapingActive) break;
-    
-    const interaction = sortedInteractions[i];
-    
-    if (interaction.loop) {
-      // Loop interaction: scrape repeatedly until selector doesn't exist
-      await executeLoopInteraction(interaction, selectors, i + 1, sortedInteractions.length);
-    } else {
-      // Normal interaction: execute once
-      await executeSingleInteraction(interaction);
-      sendProgress(Math.round(((i + 1) / sortedInteractions.length) * 90), `Processing interaction ${i + 1}...`);
+
+  const job = {
+    running: true,
+    selectors: selectors || [],
+    interactions: interactions || [],
+    currentIndex: 0, // index into *sorted* interactions
+    pagesScraped: 0,
+    maxLoops: 1000, // safety cap for looped pagination
+    startedAt: Date.now(),
+    didLoop: (interactions || []).some(i => i && i.loop),
+  };
+
+  await setActiveJob(job);
+  await runActiveJob();
+}
+
+// Auto-resume on page load if a job is active (this is what makes looping work across URL changes)
+(async function autoResumeIfNeeded() {
+  const job = await getActiveJob();
+  if (job && job.running) {
+    isScrapingActive = true;
+    await runActiveJob();
+  }
+})();
+
+async function runActiveJob() {
+  const job = await getActiveJob();
+  if (!job || !job.running) return;
+
+  const selectors = job.selectors || [];
+  const interactions = job.interactions || [];
+  const sorted = [...interactions].sort((a, b) => (a.order || 999) - (b.order || 999));
+
+  // Progress base: 0–90 while working, 100 on completion
+  sendProgress(0, `Running... pages scraped: ${job.pagesScraped || 0}`);
+
+  // Run from currentIndex to end
+  for (let i = job.currentIndex || 0; i < sorted.length; i++) {
+    if (!isScrapingActive) return;
+
+    const interaction = sorted[i];
+
+    // Persist pointer before doing anything that might navigate
+    job.currentIndex = i;
+    await setActiveJob(job);
+
+    if (interaction && interaction.loop) {
+      const finishedLoop = await runLoopStep(interaction, selectors, job, i, sorted.length);
+      if (!finishedLoop) {
+        // We likely navigated away; the next page load will resume.
+        return;
+      }
+      // Loop finished (selector disappeared). Continue to next interaction.
+      continue;
+    }
+
+    await executeSingleInteraction(interaction);
+    job.currentIndex = i + 1;
+    await setActiveJob(job);
+
+    if (sorted.length > 0) {
+      sendProgress(Math.round(((i + 1) / sorted.length) * 90), `Processing interaction ${i + 1}/${sorted.length}...`);
     }
   }
-  
-  // If no interactions or after all interactions, scrape data once (if not already scraped in loop)
-  // Check if any interaction was a loop - if so, data was already scraped
-  const hasLoopInteraction = sortedInteractions.some(i => i.loop);
-  if (!hasLoopInteraction) {
+
+  // If there was no loop interaction, scrape once at the end (original behavior)
+  if (!job.didLoop) {
     scrapeData(selectors);
   }
-  
-  // Send completion
+
+  // Mark complete + clear job
+  job.running = false;
+  await clearActiveJob();
+
   sendProgress(100, 'Scraping completed!');
   chrome.runtime.sendMessage({
     action: 'scrapingComplete',
-    recordCount: scrapedData.length
+    recordCount: job.pagesScraped || 0,
   });
 }
 
-// Execute a looped interaction (scrape until selector doesn't exist)
-async function executeLoopInteraction(interaction, selectors, currentIndex, totalInteractions) {
-  let loopCount = 0;
-  const maxLoops = 1000; // Safety limit
-  
-  // For scroll type, loop doesn't make sense - convert to normal interaction
-  if (interaction.type === 'scroll') {
-    console.warn('Scroll type cannot be looped. Executing once.');
-    await executeSingleInteraction(interaction);
-    scrapeData(selectors);
-    return;
+// Returns true if the loop finished (selector disappeared), false if we likely navigated and should resume on next load.
+async function runLoopStep(interaction, selectors, job, currentIndex, totalInteractions) {
+  // Loop requires a selector; scroll loop isn’t supported.
+  if (!interaction || interaction.type === 'scroll' || !interaction.selector) {
+    console.warn('Loop interaction requires a selector and cannot be scroll.');
+    return true;
   }
-  
-  // Need selector for click, fill, or wait types
-  if (!interaction.selector) {
-    console.warn('Loop interaction requires a selector');
-    return;
+
+  // Safety cap
+  if ((job.pagesScraped || 0) >= (job.maxLoops || 1000)) {
+    sendProgress(Math.round(((currentIndex + 1) / Math.max(1, totalInteractions)) * 90), `Loop stopped at max pages (${job.maxLoops})`);
+    // Force exit loop: advance to next interaction
+    job.currentIndex = currentIndex + 1;
+    await setActiveJob(job);
+    return true;
   }
-  
-  while (isScrapingActive && loopCount < maxLoops) {
-    // First, scrape current page data
-    scrapeData(selectors);
-    
-    // Check if the interaction selector still exists
-    const element = document.querySelector(interaction.selector);
-    const selectorExists = element !== null;
-    
-    // If selector doesn't exist, break the loop
-    if (!selectorExists) {
-      sendProgress(Math.round((currentIndex / totalInteractions) * 90), `Loop completed after ${loopCount} page(s)`);
-      break;
-    }
-    
-    // Execute the interaction
-    await executeSingleInteraction(interaction);
-    
-    // Wait a bit for page to update
-    await sleep(interaction.delay || 1000);
-    
-    loopCount++;
-    sendProgress(
-      Math.round((currentIndex / totalInteractions) * 90),
-      `Loop iteration ${loopCount} - Scraping page...`
-    );
+
+  // Scrape current page first
+  scrapeData(selectors);
+  job.pagesScraped = (job.pagesScraped || 0) + 1;
+  await setActiveJob(job);
+
+  // If selector doesn't exist, loop is done — move on
+  const exists = document.querySelector(interaction.selector) !== null;
+  if (!exists) {
+    sendProgress(Math.round(((currentIndex + 1) / Math.max(1, totalInteractions)) * 90), `Loop done. pages scraped: ${job.pagesScraped}`);
+    job.currentIndex = currentIndex + 1;
+    await setActiveJob(job);
+    return true;
   }
-  
-  if (loopCount >= maxLoops) {
-    console.warn('Loop interaction reached maximum iterations');
-    sendProgress(Math.round((currentIndex / totalInteractions) * 90), `Loop stopped at maximum iterations (${maxLoops})`);
-  }
+
+  // Persist state BEFORE executing (click may navigate and kill this script)
+  sendProgress(Math.round(((currentIndex + 1) / Math.max(1, totalInteractions)) * 90), `Looping... pages scraped: ${job.pagesScraped}`);
+  await setActiveJob(job);
+
+  await executeSingleInteraction(interaction);
+
+  // If this is an SPA and didn't navigate, keep looping in the same page.
+  // If it navigated, this code might never run; that's fine — resume will happen on next load.
+  const delay = interaction.delay || 1000;
+  await sleep(delay);
+
+  // If URL changed without a full reload (some SPAs do this), stop recursion and let the next tick resume naturally.
+  // In normal navigation, this script would be torn down anyway.
+  return await runLoopStep(interaction, selectors, job, currentIndex, totalInteractions);
 }
 
 // Execute a single interaction
@@ -207,6 +249,7 @@ function scrapeData(selectors, progressCallback) {
 function stopScraping() {
   isScrapingActive = false;
   removeHighlighting();
+  clearActiveJob();
   chrome.runtime.sendMessage({
     action: 'scrapingStopped'
   });
@@ -386,4 +429,24 @@ function generateSelector(element) {
 // Utility function for delays
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function getActiveJob() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get([ACTIVE_JOB_KEY], (result) => {
+      resolve(result[ACTIVE_JOB_KEY] || null);
+    });
+  });
+}
+
+function setActiveJob(job) {
+  return new Promise((resolve) => {
+    chrome.storage.local.set({ [ACTIVE_JOB_KEY]: job }, () => resolve());
+  });
+}
+
+function clearActiveJob() {
+  return new Promise((resolve) => {
+    chrome.storage.local.remove([ACTIVE_JOB_KEY], () => resolve());
+  });
 }
