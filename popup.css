@@ -315,6 +315,35 @@ body {
   color: #666;
 }
 
+/* Progress Bar Styles */
+#progress-container {
+  margin-bottom: 16px;
+}
+
+.progress-bar-container {
+  width: 100%;
+  height: 24px;
+  background: #e0e0e0;
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.progress-bar {
+  height: 100%;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  width: 0%;
+  transition: width 0.3s ease;
+  border-radius: 12px;
+}
+
+.progress-text {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: #667eea;
+}
+
 .status-text {
   display: flex;
   align-items: center;

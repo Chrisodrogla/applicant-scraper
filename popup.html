@@ -39,6 +39,12 @@
 
       <div class="section">
         <h3>Actions</h3>
+        <div id="progress-container" style="display: none; margin-bottom: 16px;">
+          <div class="progress-bar-container">
+            <div class="progress-bar" id="progress-bar"></div>
+          </div>
+          <div class="progress-text" id="progress-text">0% - Starting...</div>
+        </div>
         <div class="action-buttons">
           <button class="btn btn-primary" id="start-scraping-btn">
             <span class="icon">▶</span> Start Scraping
@@ -62,6 +68,9 @@
         <h3>Page Interactions</h3>
         <div class="interaction-list" id="interaction-list">
           <!-- Interactions will be added here dynamically -->
+        </div>
+        <div style="font-size: 12px; color: #666; margin-top: 8px; margin-bottom: 12px;">
+          💡 Tip: Click on an interaction to edit it. Enable "Loop" to scrape all pages automatically.
         </div>
         <button class="btn btn-secondary" id="add-interaction-btn">
           <span class="icon">+</span> Add Interaction
@@ -162,6 +171,15 @@
       <div class="form-group">
         <label>Delay (ms):</label>
         <input type="number" id="interaction-delay" value="1000" min="0">
+      </div>
+      <div class="form-group">
+        <label>Order:</label>
+        <input type="number" id="interaction-order" value="1" min="1" placeholder="Execution order">
+      </div>
+      <div class="form-group">
+        <label>
+          <input type="checkbox" id="interaction-loop"> Loop (repeat until selector doesn't exist)
+        </label>
       </div>
       <button class="btn btn-primary" id="save-interaction-btn">Save Interaction</button>
     </div>

@@ -81,7 +81,7 @@ async function exportToCSV() {
 function convertToCSV(data) {
   if (data.length === 0) return '';
   
-  // Get all unique keys from all objects
+  // Get all unique keys from all objects (excluding internal keys)
   const allKeys = new Set();
   data.forEach(item => {
     Object.keys(item).forEach(key => {
@@ -93,28 +93,74 @@ function convertToCSV(data) {
   
   const headers = ['URL', 'Timestamp', ...Array.from(allKeys)];
   
-  // Create CSV rows
-  const rows = data.map(item => {
-    const row = [
-      item._url || '',
-      item._timestamp || '',
-      ...Array.from(allKeys).map(key => {
-        const value = item[key];
-        if (Array.isArray(value)) {
-          return value.join('; ');
-        }
-        // Escape quotes and wrap in quotes if contains comma, newline, or quote
-        const stringValue = String(value || '').replace(/"/g, '""');
-        if (stringValue.includes(',') || stringValue.includes('\n') || stringValue.includes('"')) {
-          return `"${stringValue}"`;
-        }
-        return stringValue;
-      })
-    ];
-    return row.join(',');
+  // Process each scraped record
+  const rows = [];
+  data.forEach(item => {
+    // Check if any field is an array - if so, we need to expand into multiple rows
+    const arrayFields = {};
+    const scalarFields = {};
+    let maxArrayLength = 0;
+    
+    Array.from(allKeys).forEach(key => {
+      const value = item[key];
+      if (Array.isArray(value)) {
+        arrayFields[key] = value;
+        maxArrayLength = Math.max(maxArrayLength, value.length);
+      } else {
+        scalarFields[key] = value;
+      }
+    });
+    
+    // If we have arrays, create one row per array index
+    if (maxArrayLength > 0) {
+      for (let i = 0; i < maxArrayLength; i++) {
+        const row = [
+          escapeCSVValue(item._url || ''),
+          escapeCSVValue(item._timestamp || ''),
+          ...Array.from(allKeys).map(key => {
+            if (arrayFields[key]) {
+              // Get value at index i, or empty string if index doesn't exist
+              return escapeCSVValue(arrayFields[key][i] || '');
+            } else {
+              // Scalar value - repeat for each row
+              return escapeCSVValue(scalarFields[key] || '');
+            }
+          })
+        ];
+        rows.push(row.join(','));
+      }
+    } else {
+      // No arrays - single row
+      const row = [
+        escapeCSVValue(item._url || ''),
+        escapeCSVValue(item._timestamp || ''),
+        ...Array.from(allKeys).map(key => {
+          return escapeCSVValue(item[key] || '');
+        })
+      ];
+      rows.push(row.join(','));
+    }
   });
   
   return [headers.join(','), ...rows].join('\n');
+}
+
+// Helper function to properly escape CSV values
+function escapeCSVValue(value) {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  
+  const stringValue = String(value);
+  // Escape quotes by doubling them
+  const escaped = stringValue.replace(/"/g, '""');
+  
+  // Wrap in quotes if contains comma, newline, or quote
+  if (stringValue.includes(',') || stringValue.includes('\n') || stringValue.includes('\r') || stringValue.includes('"')) {
+    return `"${escaped}"`;
+  }
+  
+  return stringValue;
 }
 
 // Listen for download completion

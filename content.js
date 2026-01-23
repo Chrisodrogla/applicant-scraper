@@ -34,44 +34,134 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 });
 
 // Start scraping with given selectors
-function startScraping(selectors, interactions = []) {
+async function startScraping(selectors, interactions = []) {
   isScrapingActive = true;
   scrapedData = [];
   
-  // Execute interactions first
-  executeInteractions(interactions).then(() => {
-    // Then scrape data
+  // Sort interactions by order
+  const sortedInteractions = [...interactions].sort((a, b) => (a.order || 999) - (b.order || 999));
+  
+  // Send initial progress
+  sendProgress(0, 'Starting...');
+  
+  // Execute interactions in order
+  for (let i = 0; i < sortedInteractions.length; i++) {
+    if (!isScrapingActive) break;
+    
+    const interaction = sortedInteractions[i];
+    
+    if (interaction.loop) {
+      // Loop interaction: scrape repeatedly until selector doesn't exist
+      await executeLoopInteraction(interaction, selectors, i + 1, sortedInteractions.length);
+    } else {
+      // Normal interaction: execute once
+      await executeSingleInteraction(interaction);
+      sendProgress(Math.round(((i + 1) / sortedInteractions.length) * 90), `Processing interaction ${i + 1}...`);
+    }
+  }
+  
+  // If no interactions or after all interactions, scrape data once (if not already scraped in loop)
+  // Check if any interaction was a loop - if so, data was already scraped
+  const hasLoopInteraction = sortedInteractions.some(i => i.loop);
+  if (!hasLoopInteraction) {
     scrapeData(selectors);
+  }
+  
+  // Send completion
+  sendProgress(100, 'Scraping completed!');
+  chrome.runtime.sendMessage({
+    action: 'scrapingComplete',
+    recordCount: scrapedData.length
   });
 }
 
-// Execute interactions with the page
-async function executeInteractions(interactions) {
-  for (const interaction of interactions) {
-    if (!isScrapingActive) break;
+// Execute a looped interaction (scrape until selector doesn't exist)
+async function executeLoopInteraction(interaction, selectors, currentIndex, totalInteractions) {
+  let loopCount = 0;
+  const maxLoops = 1000; // Safety limit
+  
+  // For scroll type, loop doesn't make sense - convert to normal interaction
+  if (interaction.type === 'scroll') {
+    console.warn('Scroll type cannot be looped. Executing once.');
+    await executeSingleInteraction(interaction);
+    scrapeData(selectors);
+    return;
+  }
+  
+  // Need selector for click, fill, or wait types
+  if (!interaction.selector) {
+    console.warn('Loop interaction requires a selector');
+    return;
+  }
+  
+  while (isScrapingActive && loopCount < maxLoops) {
+    // First, scrape current page data
+    scrapeData(selectors);
     
-    switch (interaction.type) {
-      case 'click':
-        await clickElement(interaction.selector);
-        await sleep(interaction.delay || 1000);
-        break;
-      case 'fill':
-        await fillInput(interaction.selector, interaction.value);
-        await sleep(interaction.delay || 500);
-        break;
-      case 'scroll':
-        await scrollPage(interaction.direction || 'down');
-        await sleep(interaction.delay || 1000);
-        break;
-      case 'wait':
-        await waitForElement(interaction.selector, interaction.timeout || 5000);
-        break;
+    // Check if the interaction selector still exists
+    const element = document.querySelector(interaction.selector);
+    const selectorExists = element !== null;
+    
+    // If selector doesn't exist, break the loop
+    if (!selectorExists) {
+      sendProgress(Math.round((currentIndex / totalInteractions) * 90), `Loop completed after ${loopCount} page(s)`);
+      break;
     }
+    
+    // Execute the interaction
+    await executeSingleInteraction(interaction);
+    
+    // Wait a bit for page to update
+    await sleep(interaction.delay || 1000);
+    
+    loopCount++;
+    sendProgress(
+      Math.round((currentIndex / totalInteractions) * 90),
+      `Loop iteration ${loopCount} - Scraping page...`
+    );
+  }
+  
+  if (loopCount >= maxLoops) {
+    console.warn('Loop interaction reached maximum iterations');
+    sendProgress(Math.round((currentIndex / totalInteractions) * 90), `Loop stopped at maximum iterations (${maxLoops})`);
   }
 }
 
+// Execute a single interaction
+async function executeSingleInteraction(interaction) {
+  switch (interaction.type) {
+    case 'click':
+      await clickElement(interaction.selector);
+      await sleep(interaction.delay || 1000);
+      break;
+    case 'fill':
+      await fillInput(interaction.selector, interaction.value);
+      await sleep(interaction.delay || 500);
+      break;
+    case 'scroll':
+      await scrollPage(interaction.direction || 'down');
+      await sleep(interaction.delay || 1000);
+      break;
+    case 'wait':
+      await waitForElement(interaction.selector, interaction.timeout || 5000);
+      break;
+  }
+}
+
+// Send progress update
+function sendProgress(percent, message) {
+  chrome.runtime.sendMessage({
+    action: 'scrapingProgress',
+    percent: percent,
+    message: message
+  });
+}
+
+// This function is no longer used but kept for compatibility
+// Interactions are now handled in startScraping directly
+
 // Scrape data using CSS selectors
-function scrapeData(selectors) {
+function scrapeData(selectors, progressCallback) {
   if (!isScrapingActive) return;
   
   const data = {};
@@ -99,6 +189,7 @@ function scrapeData(selectors) {
       console.error(`Error scraping selector ${selector.selector}:`, error);
       data[selector.name || selector.selector] = '';
     }
+    if (progressCallback) progressCallback();
   });
   
   data._timestamp = timestamp;
@@ -116,6 +207,9 @@ function scrapeData(selectors) {
 function stopScraping() {
   isScrapingActive = false;
   removeHighlighting();
+  chrome.runtime.sendMessage({
+    action: 'scrapingStopped'
+  });
 }
 
 // Click an element
