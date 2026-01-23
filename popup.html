@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Web Scraper Pro</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="logo-container">
+        <img src="icons/icon48.png" alt="Web Scraper Pro" class="logo">
+        <h1>Web Scraper Pro</h1>
+      </div>
+      <p class="subtitle">Scrape, interact, and export data</p>
+    </header>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="scraper">Scraper</button>
+      <button class="tab-btn" data-tab="interactions">Interactions</button>
+      <button class="tab-btn" data-tab="data">Data</button>
+    </div>
+
+    <!-- Scraper Tab -->
+    <div class="tab-content active" id="scraper-tab">
+      <div class="section">
+        <h3>CSS Selectors</h3>
+        <div class="selector-list" id="selector-list">
+          <!-- Selectors will be added here dynamically -->
+        </div>
+        <button class="btn btn-secondary" id="add-selector-btn">
+          <span class="icon">+</span> Add Selector
+        </button>
+        <button class="btn btn-secondary" id="highlight-btn">
+          <span class="icon">🎯</span> Highlight Elements
+        </button>
+      </div>
+
+      <div class="section">
+        <h3>Actions</h3>
+        <div class="action-buttons">
+          <button class="btn btn-primary" id="start-scraping-btn">
+            <span class="icon">▶</span> Start Scraping
+          </button>
+          <button class="btn btn-danger" id="stop-scraping-btn" disabled>
+            <span class="icon">⏹</span> Stop Scraping
+          </button>
+          <button class="btn btn-success" id="export-csv-btn">
+            <span class="icon">📥</span> Export CSV
+          </button>
+          <button class="btn btn-warning" id="clear-data-btn">
+            <span class="icon">🗑</span> Clear Data
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Interactions Tab -->
+    <div class="tab-content" id="interactions-tab">
+      <div class="section">
+        <h3>Page Interactions</h3>
+        <div class="interaction-list" id="interaction-list">
+          <!-- Interactions will be added here dynamically -->
+        </div>
+        <button class="btn btn-secondary" id="add-interaction-btn">
+          <span class="icon">+</span> Add Interaction
+        </button>
+      </div>
+
+      <div class="section">
+        <h3>Quick Actions</h3>
+        <div class="quick-actions">
+          <button class="btn btn-small" id="scroll-down-btn">Scroll Down</button>
+          <button class="btn btn-small" id="scroll-up-btn">Scroll Up</button>
+          <button class="btn btn-small" id="scroll-bottom-btn">Scroll to Bottom</button>
+          <button class="btn btn-small" id="scroll-top-btn">Scroll to Top</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Data Tab -->
+    <div class="tab-content" id="data-tab">
+      <div class="section">
+        <h3>Scraped Data</h3>
+        <div class="data-info">
+          <span id="data-count">0</span> records scraped
+        </div>
+        <div class="data-preview" id="data-preview">
+          <p class="empty-state">No data scraped yet. Start scraping to see data here.</p>
+        </div>
+        <button class="btn btn-primary" id="refresh-data-btn">
+          <span class="icon">🔄</span> Refresh
+        </button>
+      </div>
+    </div>
+
+    <div class="status-bar" id="status-bar">
+      <span class="status-text">Ready</span>
+    </div>
+  </div>
+
+  <!-- Selector Modal -->
+  <div class="modal" id="selector-modal">
+    <div class="modal-content">
+      <span class="close">&times;</span>
+      <h3>Add CSS Selector</h3>
+      <div class="form-group">
+        <label>Name (optional):</label>
+        <input type="text" id="selector-name" placeholder="e.g., Product Title">
+      </div>
+      <div class="form-group">
+        <label>CSS Selector:</label>
+        <input type="text" id="selector-css" placeholder="e.g., .product-title">
+      </div>
+      <div class="form-group">
+        <label>Extract:</label>
+        <select id="selector-type">
+          <option value="text">Text Content</option>
+          <option value="href">Href Attribute</option>
+          <option value="src">Src Attribute</option>
+          <option value="alt">Alt Attribute</option>
+          <option value="title">Title Attribute</option>
+          <option value="value">Value Property</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" id="save-selector-btn">Save Selector</button>
+    </div>
+  </div>
+
+  <!-- Interaction Modal -->
+  <div class="modal" id="interaction-modal">
+    <div class="modal-content">
+      <span class="close">&times;</span>
+      <h3>Add Interaction</h3>
+      <div class="form-group">
+        <label>Type:</label>
+        <select id="interaction-type">
+          <option value="click">Click</option>
+          <option value="fill">Fill Input</option>
+          <option value="scroll">Scroll</option>
+          <option value="wait">Wait for Element</option>
+        </select>
+      </div>
+      <div class="form-group" id="interaction-selector-group">
+        <label>CSS Selector:</label>
+        <input type="text" id="interaction-selector" placeholder="e.g., button.submit">
+      </div>
+      <div class="form-group" id="interaction-value-group" style="display: none;">
+        <label>Value:</label>
+        <input type="text" id="interaction-value" placeholder="Text to fill">
+      </div>
+      <div class="form-group" id="interaction-direction-group" style="display: none;">
+        <label>Direction:</label>
+        <select id="interaction-direction">
+          <option value="down">Down</option>
+          <option value="up">Up</option>
+          <option value="bottom">To Bottom</option>
+          <option value="top">To Top</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Delay (ms):</label>
+        <input type="number" id="interaction-delay" value="1000" min="0">
+      </div>
+      <button class="btn btn-primary" id="save-interaction-btn">Save Interaction</button>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
